@@ -35,7 +35,9 @@ See [service.py](../renderer/service.py) for the internal HTTP contract, [media.
 
 The Python renderer uses native Linux binaries, subprocesses, codec libraries, fonts and scratch files. An ordinary Worker cannot execute this program unchanged. Cloudflare documents [Containers](https://developers.cloudflare.com/containers/) for applications requiring a specific runtime, Linux-like environment and larger CPU/memory/disk resources. Workflow durability coordinates the processing but does not supply a native execution environment itself.
 
-There is one renderer implementation. Two bounded instances support a normalizer/inspector and final assembly; they sleep after two idle minutes. No GPU or AI model runs in the container.
+There is one renderer implementation. Two bounded instances support a normalizer/inspector and final assembly. Every native operation uses an explicit session: one complete operation for the inspector, and staging through saved video/poster outputs and cleanup for the renderer. The last session to finish immediately destroys the container. Overlapping sessions share the instance safely; a new session waits for an in-progress shutdown before it can start work. No GPU or AI model runs in the container.
+
+Session leases are persisted in the supervising Durable Object's SQLite storage. Their fixed deadlines are three minutes for inspection and ten minutes for rendering, including startup and transfers; fal inference is outside those sessions. The watchdog runs every 15 seconds while leases exist, expires abandoned sessions and stops an instance when no valid sessions remain. It does not depend on the container helper's inflight-request counter, which can remain stuck after an abandoned response. Deadline expiry may terminate unfinished native work. Completion is idempotent and retried; if acknowledgements fail, the persisted watchdog still expires the lease. A failed destroy is retried on the next watchdog pass. The inherited 30-second idle setting is secondary and cannot stop a valid application session.
 
 ## Tradeoff and alternatives
 

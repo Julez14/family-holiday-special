@@ -296,6 +296,8 @@ it('stops native infrastructure failures without buying replacement images', asy
     PROVIDER_OUTPUT_HOSTS: 'fal.media',
     RENDERER: {
       getByName: () => ({
+        beginSession: async () => {},
+        finishSession: async () => {},
         fetch: async (request: Request) => {
           await request.arrayBuffer();
           return new Response(JSON.stringify({ category: 'URLError' }), { status: 503 });

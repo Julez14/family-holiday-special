@@ -8,7 +8,8 @@ import { inferenceUrl, boundedBody } from './media';
 import { HolidayRenderer } from './render';
 import { reserve, settle } from './budget';
 import { AppError, workflowAppErrorCode } from './errors';
-import { NATIVE_INSPECTOR, NATIVE_INPUT_MODE } from './native-protocol';
+import { NATIVE_INPUT_MODE } from './native-protocol';
+import { withNativeSession } from './native-session';
 export type ProductionParams = { projectId: string };
 export class ProductionWorkflow extends WorkflowEntrypoint<AppEnv, ProductionParams> {
   async run(event: WorkflowEvent<ProductionParams>, step: WorkflowStep) {
@@ -53,22 +54,22 @@ export class ProductionWorkflow extends WorkflowEntrypoint<AppEnv, ProductionPar
           const reservation = `native-preflight:${crypto.randomUUID()}`;
           await reserve(env, id, reservation, usdMicros(env.PROCESSING_COST_USD));
           try {
-            const response = await env.RENDERER.getByName(NATIVE_INSPECTOR).fetch(
-              new Request('http://renderer/health'),
-            );
-            const health = (await response.json().catch(() => ({}))) as { inputMode?: string };
-            if (!response.ok || health.inputMode !== NATIVE_INPUT_MODE) {
-              const observed =
-                typeof health.inputMode === 'string' && /^[a-z0-9-]{1,50}$/.test(health.inputMode)
-                  ? health.inputMode
-                  : 'missing';
-              throw new AppError(
-                503,
-                'processing',
-                `Expected native r2-stream-v2; received ${observed} (HTTP ${response.status}).`,
-              );
-            }
-            return { inputMode: health.inputMode };
+            return await withNativeSession(env, 'inspector', async (native) => {
+              const response = await native.fetch(new Request('http://renderer/health'));
+              const health = (await response.json().catch(() => ({}))) as { inputMode?: string };
+              if (!response.ok || health.inputMode !== NATIVE_INPUT_MODE) {
+                const observed =
+                  typeof health.inputMode === 'string' && /^[a-z0-9-]{1,50}$/.test(health.inputMode)
+                    ? health.inputMode
+                    : 'missing';
+                throw new AppError(
+                  503,
+                  'processing',
+                  `Expected native r2-stream-v2; received ${observed} (HTTP ${response.status}).`,
+                );
+              }
+              return { inputMode: health.inputMode };
+            });
           } finally {
             await settle(env, reservation);
           }
@@ -85,26 +86,28 @@ export class ProductionWorkflow extends WorkflowEntrypoint<AppEnv, ProductionPar
           if (!object) throw new ArtifactFailure('technical');
           const reservation = `crop:${crypto.randomUUID()}`;
           await reserve(env, id, reservation, usdMicros(env.PROCESSING_COST_USD));
-          const cropped = await env.RENDERER.getByName(NATIVE_INSPECTOR).fetch(
-            new Request('http://renderer/normalize', {
-              method: 'POST',
-              body: object.body,
-              headers: {
-                'content-type': source.mime,
-                'content-length': String(object.size),
-                'x-crop': JSON.stringify(person.crop),
-              },
-            }),
-          );
-          await settle(env, reservation);
-          if (!cropped.ok) throw new ArtifactFailure('technical');
-          return saveAsset(
-            env,
-            id,
-            'crop',
-            await boundedBody(cropped, 15 * 1024 * 1024),
-            'image/jpeg',
-          );
+          return withNativeSession(env, 'inspector', async (native) => {
+            const cropped = await native.fetch(
+              new Request('http://renderer/normalize', {
+                method: 'POST',
+                body: object.body,
+                headers: {
+                  'content-type': source.mime,
+                  'content-length': String(object.size),
+                  'x-crop': JSON.stringify(person.crop),
+                },
+              }),
+            );
+            await settle(env, reservation);
+            if (!cropped.ok) throw new ArtifactFailure('technical');
+            return saveAsset(
+              env,
+              id,
+              'crop',
+              await boundedBody(cropped, 15 * 1024 * 1024),
+              'image/jpeg',
+            );
+          });
         });
         crops[person.id] = cropId;
         const referenceUrls = await step.do(`crop-only-references-${person.id}`, async () => [

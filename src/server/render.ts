@@ -2,7 +2,8 @@ import type { AppEnv } from './env';
 import type { Manifest } from '../shared/contracts';
 import { storeOutput } from './output-storage';
 import { mockFile, ArtifactFailure, inspect, asset } from './attempts';
-import { NATIVE_RENDERER, NATIVE_INPUT_MODE } from './native-protocol';
+import { NATIVE_INPUT_MODE } from './native-protocol';
+import { withNativeSession, type NativeSession } from './native-session';
 export interface Renderer {
   render(
     projectId: string,
@@ -39,8 +40,19 @@ export class HolidayRenderer implements Renderer {
       };
     }
     if (!('RENDERER' in this.env)) throw new ArtifactFailure('render');
+    return withNativeSession(this.env, 'renderer', (renderer) =>
+      this.renderSession(projectId, manifest, clips, portraits, renderer),
+    );
+  }
+
+  private async renderSession(
+    projectId: string,
+    manifest: Manifest,
+    clips: string[],
+    portraits: string[],
+    renderer: NativeSession,
+  ) {
     const session = crypto.randomUUID();
-    const renderer = this.env.RENDERER.getByName(NATIVE_RENDERER);
     const stage = async (name: string, object: R2ObjectBody) => {
       const response = await renderer.fetch(
         new Request(`http://renderer/stage/${session}/${name}`, {
@@ -52,7 +64,7 @@ export class HolidayRenderer implements Renderer {
           },
         }),
       );
-      await response.body?.cancel();
+      await response.arrayBuffer();
       if (!response.ok) throw new ArtifactFailure('render');
     };
     const stageAsset = async (name: string, id: string) => {
@@ -115,7 +127,7 @@ export class HolidayRenderer implements Renderer {
         const cleanup = await renderer.fetch(
           new Request(`http://renderer/stage/${session}`, { method: 'DELETE' }),
         );
-        await cleanup.body?.cancel();
+        await cleanup.arrayBuffer();
       } catch {
         /* Ephemeral staging is also removed when the idle container stops. */
       }

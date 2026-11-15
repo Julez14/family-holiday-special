@@ -20,11 +20,11 @@ Deployment was explicitly authorized on November 7, 2026 (Toronto), after the in
 - Local app: https://localhost:8787 (`npm run dev` on the dev branch).
 - Backend: https://family-holiday-special-dev.juelzlax.workers.dev; app pages redirect to hosted mock main, and private API routes require local operator signatures.
 - Worker/configuration: `family-holiday-special-dev` / `wrangler.dev.jsonc`
-- Cloudflare version: `cf5850a7-e2fb-4ca6-a776-07a862ae9fe6`
+- Cloudflare version: `54dea44f-e09a-411c-a591-1dd990e9289e`
 - D1: `family-holiday-special-dev` (`a898b3e1-6358-443f-8f62-6faa2a0b9930`); all three migrations applied.
 - Private R2: `family-holiday-special-dev-private`; three original instrumental WAVs installed.
 - Active Workflow: `family-holiday-special-dev-production` / `LiveProductionWorkflow`. The earlier prototype Workflow is no longer bound to the app.
-- Container application: `family-holiday-special-dev-mediacontainer` (`a033c312-4ed8-4d0e-8261-951939fd398e`), standard-2, two instances maximum, two-minute idle sleep, Internet disabled.
+- Container application: `family-holiday-special-dev-mediacontainer` (`a033c312-4ed8-4d0e-8261-951939fd398e`), standard-2, two instances maximum, explicit session completion plus deadline watchdog, Internet disabled.
 - Verified native image: `sha256:2a99bc86f51e2b6a7024a6016fa2e0ed3384dd4d32fd99681334ce13fce7f626` in the account's Cloudflare registry.
 - Native Workers AI binding; real fal models and four secret bindings installed. The trusted local server authenticates with a dev-only HMAC; the public real-mode path retains Turnstile. No secret is committed.
 - Status: `MODE=real`, `PAID_GENERATION_ENABLED=true`. The owner explicitly authorized paid development and enabled Workers Paid.
@@ -73,3 +73,13 @@ A previously verified moderation failure was reclassified in place so its owner 
 New generation uses only the confirmed crop as a photographic reference. Scene frames pair that crop with the canonical cartoon; videos continue using generated frames/cartoons. Real inference URL signing and retrieval reject full source assets, including previously signed source URLs. Full sources remain private for owner preview/recropping. The prompt version is `holiday-gags-v2-crop-only`; no jobs were running when this policy deployed. Existing failed jobs were not restarted, and no new paid media test was submitted. Real-photo likeness under the reduced-reference policy remains unmeasured.
 
 The local backend enables `DEV_UNLIMITED_USAGE=true`: project, description and app spending caps are bypassed only with the authenticated real-dev configuration. Counts and reservation estimates are retained. Main retains its original mock deployment and configured quotas. Provider limits, content screening, concurrency controls, bounded recovery and file/cast constraints remain. The PRD, README and paid-development guide record this operator override. Verification includes 45 unit/security/D1 tests and eight browser/API checks, with explicit tests that main-like environments retain project, description and spending enforcement.
+
+### Explicit native sessions and watchdog — November 15, 2026
+
+The owner requested immediate shutdown of active containers and implementation of explicit session completion plus a watchdog. The application was temporarily capped at zero instances; both inspector and renderer were verified inactive before implementation. After the Worker-only deployment above, the two-instance cap was restored. The native image and hosted mock main were not redeployed.
+
+Every normalization, crop, health preflight and inspection call now owns an inspector session. A renderer session covers staging through saved video/poster outputs and cleanup. The client releases its session in `finally`, retrying completion idempotently. The Durable Object persists fixed deadlines, serializes shutdown against new session admission, preserves overlapping sessions, and destroys the instance immediately when the last session ends. A 15-second scheduled watchdog expires abandoned sessions independently of the helper's inflight-request counter; see [architecture](ARCHITECTURE.md).
+
+Validation: 55 unit/security/D1 tests, TypeScript, frontend build, Worker dry run, and eight native Python/FFmpeg tests passed. Live native-only probes verified immediate shutdown after inspector and renderer completion, and overlapping renderer sessions retained staged portrait files until the last session finished. These checks used synthetic fixtures and made no fal or Workers AI calls.
+
+A final probe abandoned a large normalization response without reading its body or reporting session completion. The inspector remained running during its lease and became inactive at `2026-11-15T19:02:32Z` through watchdog expiry. Both named instances were then confirmed inactive. The temporary authenticated probe Worker and its private credential were removed after verification. The configured two-instance maximum permits subsequent requested work; it does not keep instances running.

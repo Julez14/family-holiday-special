@@ -16,7 +16,7 @@ import { PROMPT_VERSION, reviewSchema } from '../shared/contracts';
 import { recordCallback } from './webhook';
 import { storeOutput } from './output-storage';
 import { AppError } from './errors';
-import { NATIVE_INSPECTOR } from './native-protocol';
+import { withNativeSession } from './native-session';
 export class ArtifactFailure extends Error {
   constructor(public category: string) {
     super(category);
@@ -175,46 +175,52 @@ export async function inspect(
   if (media.project_id !== projectId) throw new ArtifactFailure('technical');
   const object = await env.MEDIA.get(media.r2_key);
   if (!object) throw new ArtifactFailure('technical');
-  const r = await env.RENDERER.getByName(NATIVE_INSPECTOR).fetch(
-    new Request(`http://renderer/inspect/${video ? 'video' : 'image'}`, {
-      method: 'POST',
-      body: object.body,
-      headers: {
-        'content-type': 'application/octet-stream',
-        'content-length': String(object.size),
-      },
-    }),
-  );
-  await settle(env, reservation);
-  if (!r.ok) {
-    const diagnostic = (await r.json().catch(() => ({}))) as { category?: string };
-    const infrastructure = [
-      'HTTPError',
-      'URLError',
-      'TimeoutError',
-      'ConnectionError',
-      'FileNotFoundError',
-      'JSONDecodeError',
-      'BodyFramingError',
-    ];
-    if (r.status >= 500 || r.status === 429 || infrastructure.includes(diagnostic.category ?? ''))
-      throw new AppError(503, 'processing', 'Native media inspection is temporarily unavailable.');
-    throw new AppError(503, 'processing', `Media inspector returned HTTP ${r.status}.`);
-  }
-  const result = (await r.json()) as Inspection;
-  if (!result.width || !result.height)
-    throw new AppError(503, 'processing', 'Media inspector returned incomplete dimensions.');
-  if (
-    !result.width ||
-    !result.height ||
-    (video &&
-      (!result.duration ||
-        result.duration < 4.5 ||
-        Math.abs(result.width / result.height - 16 / 9) > 0.05 ||
-        !result.samples?.length))
-  )
-    throw new ArtifactFailure('technical');
-  return result;
+  return withNativeSession(env, 'inspector', async (native) => {
+    const r = await native.fetch(
+      new Request(`http://renderer/inspect/${video ? 'video' : 'image'}`, {
+        method: 'POST',
+        body: object.body,
+        headers: {
+          'content-type': 'application/octet-stream',
+          'content-length': String(object.size),
+        },
+      }),
+    );
+    await settle(env, reservation);
+    if (!r.ok) {
+      const diagnostic = (await r.json().catch(() => ({}))) as { category?: string };
+      const infrastructure = [
+        'HTTPError',
+        'URLError',
+        'TimeoutError',
+        'ConnectionError',
+        'FileNotFoundError',
+        'JSONDecodeError',
+        'BodyFramingError',
+      ];
+      if (r.status >= 500 || r.status === 429 || infrastructure.includes(diagnostic.category ?? ''))
+        throw new AppError(
+          503,
+          'processing',
+          'Native media inspection is temporarily unavailable.',
+        );
+      throw new AppError(503, 'processing', `Media inspector returned HTTP ${r.status}.`);
+    }
+    const result = (await r.json()) as Inspection;
+    if (!result.width || !result.height)
+      throw new AppError(503, 'processing', 'Media inspector returned incomplete dimensions.');
+    if (
+      !result.width ||
+      !result.height ||
+      (video &&
+        (!result.duration ||
+          result.duration < 4.5 ||
+          Math.abs(result.width / result.height - 16 / 9) > 0.05 ||
+          !result.samples?.length))
+    )
+      throw new ArtifactFailure('technical');
+    return result;
+  });
 }
 async function advisoryReview(
   env: AppEnv,

@@ -12,7 +12,7 @@ import { DAY, usdMicros } from '../shared/policies';
 import { sign } from './crypto';
 import { boundedBody, serveAsset } from './media';
 import { generateDescriptions } from './descriptions';
-import { NATIVE_INSPECTOR } from './native-protocol';
+import { withNativeSession } from './native-session';
 export const drafts = new Hono<{ Bindings: AppEnv }>();
 
 drafts.post('/projects', async (c) => {
@@ -213,38 +213,40 @@ drafts.put('/projects/:id/uploads/:ticket', async (c) => {
         throw new AppError(503, 'upload', 'Photo processing is unavailable.');
       const reservation = `processing:${t.id}`;
       await reserve(c.env, p.id, reservation, usdMicros(c.env.PROCESSING_COST_USD));
-      const normalized = await c.env.RENDERER.getByName(NATIVE_INSPECTOR).fetch(
-        new Request('http://renderer/normalize', {
-          method: 'POST',
-          body: bytes.slice().buffer,
-          headers: { 'content-type': mime },
-        }),
-      );
-      await settle(c.env, reservation);
-      if (normalized.status >= 500 || normalized.status === 429) {
-        console.warn(
-          JSON.stringify({
-            event: 'native_processing_unavailable',
-            operation: 'normalize',
-            status: normalized.status,
+      await withNativeSession(c.env, 'inspector', async (native) => {
+        const normalized = await native.fetch(
+          new Request('http://renderer/normalize', {
+            method: 'POST',
+            body: bytes.slice().buffer,
+            headers: { 'content-type': mime },
           }),
         );
-        throw new AppError(
-          503,
-          'processing',
-          'Photo processing is warming up. Try again in a moment.',
-        );
-      }
-      if (!normalized.ok)
-        throw new AppError(
-          422,
-          'portrait',
-          'This photo couldn’t be decoded safely. Try a different individual portrait.',
-        );
-      bytes = await boundedBody(normalized, 15 * 1024 * 1024);
-      width = Number(normalized.headers.get('x-width'));
-      height = Number(normalized.headers.get('x-height'));
-      outputMime = 'image/jpeg';
+        await settle(c.env, reservation);
+        if (normalized.status >= 500 || normalized.status === 429) {
+          console.warn(
+            JSON.stringify({
+              event: 'native_processing_unavailable',
+              operation: 'normalize',
+              status: normalized.status,
+            }),
+          );
+          throw new AppError(
+            503,
+            'processing',
+            'Photo processing is warming up. Try again in a moment.',
+          );
+        }
+        if (!normalized.ok)
+          throw new AppError(
+            422,
+            'portrait',
+            'This photo couldn’t be decoded safely. Try a different individual portrait.',
+          );
+        bytes = await boundedBody(normalized, 15 * 1024 * 1024);
+        width = Number(normalized.headers.get('x-width'));
+        height = Number(normalized.headers.get('x-height'));
+        outputMime = 'image/jpeg';
+      });
     }
     const id = await saveAsset(c.env, p.id, 'source', bytes, outputMime, { width, height });
     await statement(
